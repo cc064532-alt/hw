@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>平行機台批次排程優化系統 (MILP)</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <div class="brand-badge">MILP</div>
+        <div>
+          <h1>平行機台批次排程優化系統</h1>
+          <p>Parallel Machine Batch &amp; Sequence Optimizer · 瀏覽器端 HiGHS WASM 求解（純靜態免後端）</p>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <label class="preset-label" for="presetSelect">範例情境</label>
+        <select id="presetSelect" class="select-input"></select>
+        <button id="exportCsvBtn" class="btn btn-secondary" type="button">匯出 CSV</button>
+        <button id="runBtn" class="btn btn-primary" type="button">
+          <span class="btn-spinner" id="btnSpinner" hidden></span>
+          <span id="runBtnText">執行 MILP 最佳化排程</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="layout">
+    <section class="panel config-panel">
+      <div class="panel-header">
+        <div>
+          <h2>機台參數與待加工 Lot 清單</h2>
+          <p class="panel-subtitle">編輯工時、急單權重與產品型號後，立即重算最佳指派與換線順序</p>
+        </div>
+      </div>
+
+      <div class="params-grid">
+        <div class="param-field">
+          <label for="numMachines">平行機台數量</label>
+          <div class="input-with-unit">
+            <input id="numMachines" type="number" min="1" max="12" step="1" value="2" />
+            <span>台</span>
+          </div>
+        </div>
+        <div class="param-field">
+          <label for="setupTime">換線懲罰時間 (Setup)</label>
+          <div class="input-with-unit">
+            <input id="setupTime" type="number" min="0" max="500" step="1" value="15" />
+            <span>分鐘</span>
+          </div>
+        </div>
+        <div class="param-field param-actions">
+          <label for="objectiveMode">排程目標係數模式</label>
+          <select id="objectiveMode" class="cell-input" style="margin-bottom: 10px; padding: 8px 10px;">
+            <option value="balanced">均衡平行排程（位置權重隨槽位遞增，優先急單與多機並行）</option>
+            <option value="original">原始腳本係數（n_pos - p，相容原 Python 公式）</option>
+          </select>
+          <div class="btn-group">
+            <button id="addLotBtn" class="btn btn-outline" type="button">+ 新增 Lot</button>
+            <button id="addRandomLotBtn" class="btn btn-outline" type="button">+ 隨機 Lot</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="table-wrap">
+        <table class="lots-table">
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Lot 名稱</th>
+              <th>產品型號</th>
+              <th>加工時間 (m)</th>
+              <th>急單權重</th>
+              <th>操作</th>
+            </tr>
+          </thead>
+          <tbody id="lotsTbody"></tbody>
+        </table>
+      </div>
+      <div class="panel-footer">
+        <span id="lotCountHint" class="hint-text">目前共 8 筆 Lot（建議 ≤ 16 筆以維持秒級 MILP 求解）</span>
+        <div id="errorBanner" class="error-banner" hidden></div>
+      </div>
+    </section>
+
+    <section class="results-column">
+      <div class="kpi-grid">
+        <article class="kpi-card">
+          <span class="kpi-label">總完工時間 (Makespan)</span>
+          <strong class="kpi-value" id="kpiMakespan">--</strong>
+          <span class="kpi-sub" id="kpiProcVsSetup">加工 / 換線明細</span>
+        </article>
+        <article class="kpi-card">
+          <span class="kpi-label">總換線次數 / 耗時</span>
+          <strong class="kpi-value" id="kpiChangeovers">--</strong>
+          <span class="kpi-sub" id="kpiSetupUnit">每次換線 -- 分鐘</span>
+        </article>
+        <article class="kpi-card">
+          <span class="kpi-label">加權完工總成本 Σ(w·C)</span>
+          <strong class="kpi-value" id="kpiWeightedCost">--</strong>
+          <span class="kpi-sub">急單權重 × 實際完工時間</span>
+        </article>
+        <article class="kpi-card">
+          <span class="kpi-label">MILP 目標值 / 求解速度</span>
+          <strong class="kpi-value" id="kpiObjective">--</strong>
+          <span class="kpi-sub" id="kpiSolverMeta">--</span>
+        </article>
+      </div>
+
+      <section class="panel gantt-panel">
+        <div class="panel-header">
+          <div>
+            <h2>排程甘特圖 (Gantt Chart)</h2>
+            <p class="panel-subtitle">點擊任意 Lot 色塊可標記同產品批次，滑鼠懸停查看詳細時間區間與權重成本</p>
+          </div>
+          <div id="productLegend" class="legend"></div>
+        </div>
+        <div id="ganttContainer" class="gantt-container"></div>
+      </section>
+
+      <section class="panel details-panel">
+        <div class="panel-header">
+          <div>
+            <h2>各機台排程明細與順序</h2>
+            <p class="panel-subtitle">依槽位順序顯示換線時間、加工區間與機台稼動率</p>
+          </div>
+        </div>
+        <div id="machineDetailsGrid" class="machine-details-grid"></div>
+      </section>
+    </section>
+  </main>
+
+  <div id="tooltip" class="tooltip" hidden></div>
+  <script type="module" src="app.js"></script>
+</body>
+</html>
